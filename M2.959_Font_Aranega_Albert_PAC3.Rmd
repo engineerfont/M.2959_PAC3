@@ -1,0 +1,233 @@
+---
+title: "hotel_bookings_2"
+author: "Albert Font Aranega"
+date: "2026-05-11"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r packages}
+library(tidyverse)
+library(scales)
+library(ggthemes)
+```
+
+```{r load}
+# Carregar dataset
+df <- read.csv("hotel_bookings.csv")
+```
+
+
+```{r new_dates}
+# Crear columna 'arrival_date' amb les 3 columnes que conformen aquesta data i la columna 'booking_date' partint de la nova columna 'arrival_date' i 'lead_time'
+df <- df %>%
+  mutate(
+    arrival_month_number = match(arrival_date_month, month.name),
+    
+    arrival_date = as.Date(
+      sprintf(
+        "%04d-%02d-%02d",
+        arrival_date_year,
+        arrival_month_number,
+        arrival_date_day_of_month
+      )
+    ),
+    booking_date = arrival_date - lead_time,
+    reservation_status_date = as.Date(reservation_status_date)
+  )
+
+# Comprovar resultat
+head(df %>%
+       select(arrival_date,
+              booking_date,
+              reservation_status_date))
+```
+
+
+
+```{r cancel_country}
+# Quines són les nacionalitats que més cancel·len proporcionalment?
+cancel_country <- df %>%
+  # Agrupar les dades per país
+  group_by(country) %>%   
+  summarise(
+    pct_cancel = mean(is_canceled),
+    total_reserves = n()
+   ) %>%
+  # Filtrar només països amb almenys 100 reserves
+  filter(total_reserves >= 100) %>% 
+  arrange(desc(pct_cancel)) %>%
+  # Seleccionar les 15 nacionalitats de major a menor
+  slice(1:15)
+
+write.csv(cancel_country, "cancel_country.csv", row.names = FALSE)
+
+# Mostrar resultat amb gràfica de barres afegint el valor
+ggplot(cancel_country,
+       aes(x = reorder(country, pct_cancel),
+           y = pct_cancel)) +
+  geom_col(fill = "tomato") +
+  # Afegir text amb el valor percentual
+  geom_text(
+     aes(
+      label = scales::percent(
+        pct_cancel,
+        accuracy = 0.1
+      )
+    ),
+    hjust = -0.1,
+   ) +
+  # Girar els eixos per fer el gràfic horitzontal
+  coord_flip() + 
+  # Mostrar l’eix Y en format percentatge
+  scale_y_continuous(labels = percent_format()) + 
+  labs(
+    title = "Percentatge de cancel·lació per nacionalitat",
+    x = "País",
+    y = "% Cancel·lació"
+  )
+```
+
+
+```{r late_cancel}
+# Quines són les nacionalitats que més cancel·len aprop de la data d'arribada?
+late_cancel <- df %>%
+  # Filtrar només les reserves que han estat cancel·lades
+  filter(is_canceled == 1) %>%
+  # Agrupar les dades per país
+  group_by(country) %>%
+  # Calculem mitjana per cada país
+  summarise(
+    dies_cancelacio_mig = mean(as.numeric(arrival_date - reservation_status_date), na.rm = TRUE),
+    total_reserves_cancel = n()
+  ) %>%
+  # Filtrar només països amb almenys 100 cancel·lacions
+  filter(total_reserves_cancel >= 100) %>%
+  arrange(dies_cancelacio_mig) %>%
+  # Seleccionar les 15 nacionalitats de major a menor
+  slice(1:15)
+
+write.csv(late_cancel, "late_cancel.csv", row.names = FALSE)
+
+# Mostrar resultat amb gràfica de punts afegint el valor
+ggplot(late_cancel,
+       aes(x = reorder(country, -dies_cancelacio_mig),
+           y = dies_cancelacio_mig)) +
+  geom_segment(aes(xend = country,
+                   y = 0,
+                   yend = dies_cancelacio_mig),
+               color = "gray70") +
+  geom_point(size = 4, color = "steelblue") +
+  # Afegir text amb el valor numèric en dies
+  geom_text(
+     aes(
+      label = round(dies_cancelacio_mig,0)
+      ),
+    hjust = -0.6
+   ) +
+  # Girar els eixos per fer el gràfic horitzontal
+  coord_flip() + 
+  labs(
+    title = "Nacionalitats que cancel·len més tard",
+    x = "País",
+    y = "Dies abans de l'arribada"
+  ) 
+```
+
+```{r cost_reserva}
+# Quins ingressos es deixen de tenir degut a les cancel·lacions?
+df <- df %>%
+  mutate(
+    cost_reserva = adr *
+      (stays_in_week_nights + stays_in_weekend_nights)
+  )
+
+impacte <- df %>%
+  # Filtrar només les reserves que han estat cancel·lades
+  filter(is_canceled == 1) %>%
+  # Agrupar les dades per país
+  group_by(country) %>%
+  # Calculem impacte total i mitjana per reserva cancel·lada per cada país
+  summarise(
+    impacte_total = sum(cost_reserva, na.rm = TRUE),
+    impacte_mig = mean(cost_reserva, na.rm = TRUE),
+    total_reserves_cancel = n()
+  ) %>%
+  # Filtrar només països amb almenys 100 cancel·lacions
+  filter(total_reserves_cancel >= 100) %>%
+  arrange(desc(impacte_total)) %>%
+  # Seleccionar les 15 nacionalitats de major a menor
+  slice(1:15)
+
+write.csv(impacte, "impacte.csv", row.names = FALSE)
+
+# Mostrar resultat amb gràfica de barres afegint el valor
+ggplot(impacte,
+       aes(x = reorder(country, impacte_total),
+           y = impacte_total,
+           )) +
+  geom_col(fill = "lightblue") +
+  # Afegir text amb el valor en €uros
+  geom_text(
+     aes(
+      label = scales::dollar(
+        round(impacte_total,0),
+        prefi = "",
+        suffix = " €",
+        big.mark = ".",
+        decimal.mark = ","
+      )),
+    hjust = 0
+   ) +
+  # Girar els eixos per fer el gràfic horitzontal
+  coord_flip() +
+  scale_y_continuous(labels = comma) +
+  labs(
+    title = "Impacte econòmic total de cancel·lacions per països",
+    x = "País",
+    y = "Cost estimat cancel·lacions"
+  ) 
+```
+```{r risc_cancel}
+# Quines són les nacionalitats amb més risc de fer una cancel·lació?
+risk_df <- df %>%
+  # Agrupar les dades per país
+  group_by(country) %>%
+  # Calculem de nou probabilitat de cancel·lació, cost mig de reserva, i dies de cancel·lació mig
+   summarise(
+    pct_cancel = mean(is_canceled),
+    impacte_total = sum(cost_reserva, na.rm = TRUE),
+    impacte_mig = mean(cost_reserva, na.rm = TRUE),
+    dies_cancelacio_mig = mean(as.numeric(arrival_date - reservation_status_date), na.rm = TRUE),
+    total_reserves = n()
+  ) %>%
+  # Filtrar només països amb almenys 100 reserves
+  filter(total_reserves >= 100) %>% 
+  # Calculem una nova variable 'índex de risc' que és una producte escalar de les tres variables calculades en les tres gràfiques anteriors.
+  mutate(
+    risk_index = pct_cancel *
+      impacte_total *
+      (1 / dies_cancelacio_mig)*(1/10000)
+  )
+
+write.csv(risk_df, "risk_df.csv", row.names = FALSE)
+
+ggplot(risk_df,
+       aes(x = pct_cancel,
+           y = impacte_total,
+           size = risk_index,
+           label = country)) +
+  geom_point(alpha = 0.6, color = "darkred") +
+  geom_text(size = 3, vjust = -1) +
+  scale_x_continuous(labels = percent_format()) +
+  labs(
+    title = "Índex de risc de cancel·lació per nacionalitat",
+    x = "% Cancel·lació",
+    y = "Cost impacte total"
+  ) 
+```
+
+
